@@ -61,6 +61,9 @@ PoseEstimatorNode::PoseEstimatorNode()
 
     // 6. Read group parameters
     parseGroupsFromParams();
+    if (!rclcpp::ok()) {
+        return;
+    }
 
     // 7. Start OpenCV GUI thread only for the result window
     if (show_service_result_window_) {
@@ -487,6 +490,9 @@ void PoseEstimatorNode::parseGroupsFromParams() {
     std::map<std::string, GroupConfig> configs;
     for (const auto& name : names) {
         const std::string prefix = "groups." + name + ".";
+        if (this->has_parameter(prefix + "marker_ids")) {
+            continue;  // Duplicate name, rejected by validateGroups
+        }
         this->declare_parameter(prefix + "marker_ids", std::vector<int64_t>{});
         this->declare_parameter(prefix + "base_marker_id", -1);
         this->declare_parameter(prefix + "marker_offsets", std::vector<double>{});
