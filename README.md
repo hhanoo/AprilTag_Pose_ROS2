@@ -61,6 +61,7 @@
   - [5. cv_bridge NumPy 버전 충돌](#5-cv_bridge-numpy-버전-충돌)
   - [6. 시각화 노드에 영상이 뜨지 않을 때](#6-시각화-노드에-영상이-뜨지-않을-때)
   - [7. 서비스 결과 창이 뜨지 않을 때](#7-서비스-결과-창이-뜨지-않을-때)
+  - [8. 그룹 미정의 경고가 반복될 때](#8-그룹-미정의-경고가-반복될-때)
 - [라이선스](#라이선스)
 - [Maintainer](#maintainer)
 
@@ -166,6 +167,7 @@ AprilTag_Pose_ROS2/
 │   ├── include/apriltag_pose_estimator/
 │   │   ├── pose_estimator_node.hpp                # 노드 선언 / 그룹 상태
 │   │   ├── april_tag_detector.hpp                 # 검출기 래퍼 선언
+│   │   ├── group_config.hpp                       # GroupConfig 구조체와 그룹 정의 검사
 │   │   ├── multi_tag_pose_estimator.hpp           # 다중 마커 PnP 선언
 │   │   ├── slerp_pose_filter.hpp                  # SLERP EMA 필터 선언
 │   │   └── tag_config.hpp                         # TagDetection 구조체
@@ -173,18 +175,22 @@ AprilTag_Pose_ROS2/
 │   │   ├── main.cpp                               # 엔트리 포인트
 │   │   ├── pose_estimator_node.cpp                # ROS 2 노드 구현
 │   │   ├── april_tag_detector.cpp                 # AprilTag 검출 래퍼
+│   │   ├── group_config.cpp                       # 그룹 정의 분할과 검사 (YAML, 서비스 공통)
 │   │   ├── multi_tag_pose_estimator.cpp           # 다중 마커 PnP 융합
 │   │   └── slerp_pose_filter.cpp                  # 쿼터니언 SLERP 필터
 │   ├── config/pose_estimator.yaml                 # 노드 파라미터 정본
 │   ├── launch/apriltag_estimator.launch.py        # 런치 파일
 │   ├── scripts/jitter_probe.py                    # 서비스 응답 지터 측정
 │   ├── test/test_multi_tag_pose_estimator.cpp     # estimator 단위 테스트
+│   ├── test/test_group_config.cpp                 # 그룹 정의 검사 단위 테스트
 │   ├── CMakeLists.txt
 │   └── package.xml
 │
 ├── apriltag_pose_estimator_msgs/                  # 커스텀 인터페이스
 │   ├── msg/TagDetection.msg                       # 검출 결과 (debug)
+│   ├── msg/MarkerGroup.msg                        # 마커 그룹 1개 정의
 │   ├── srv/TargetPointPose.srv                    # 온디맨드 포즈 쿼리
+│   ├── srv/SetMarkerGroups.srv                    # 런타임 마커 그룹 정의 교체
 │   ├── CMakeLists.txt
 │   └── package.xml
 │
@@ -680,16 +686,19 @@ pose_estimator_node:
 주요 파라미터:
 
 - **tag_size**: AprilTag 검은 사각형 한 변의 실측 길이(m). 병진 스케일에 직결되므로 mm↔m 환산에 주의
-- **group_names**: v3.0.0부터 필수. 비어 있으면 FATAL 로그와 함께 노드 종료. 단일 그룹만 쓰더라도 그룹 하나를 명시
-- **marker_ids**: 그룹을 구성하는 마커 ID. 그중 하나라도 프레임에서 빠지면 해당 그룹은 추정 실패로 처리
-- **base_marker_id**: 그룹 출력 pose의 기준 마커. `marker_ids`에 없으면 FATAL 후 종료
+- **group_names**: 비어 있거나 없으면 그룹 없이 기동하며, `~/set_marker_groups` 서비스로 정의를 받기 전까지 `group_names` 토픽은 빈 문자열을 내고, camera info를 받은 뒤 영상이 계속 들어오면 5초마다 WARN 로그를 남김 (camera info 수신 전에는 `Camera info not received yet` 경고가 나옴)
+- **marker_ids**: 그룹을 구성하는 마커 ID이며 한 그룹 안에서 겹치면 안 됨. 그중 하나라도 프레임에서 빠지면 해당 그룹은 추정 실패로 처리
+- **base_marker_id**: 그룹 출력 pose의 기준 마커. 해당 그룹의 `marker_ids` 안에 있어야 함
 - **marker_offsets**: `marker_ids` 순서대로 마커마다 6개 값을 나열한 평면 리스트(총 `6N`개). base marker 항목은 정의상 identity이며, 0이 아니면 WARN 후 0으로 강제. 회전 합성은 `R = Rz(yaw) * Ry(pitch) * Rx(roll)` (intrinsic Z-Y-X)
 - **use_distortion_from_camera_info**: `false`면 왜곡 계수를 0으로 두어 rectified 이미지에 대응, `true`면 `camera_info.d`를 그대로 사용해 raw 이미지에 대응
 - **display_width / display_height**: 서비스 결과 창 크기. `0`이면 원본 해상도 그대로 표시
 
+> YAML 그룹 정의가 잘못되면 기동 시 FATAL 로그를 남기고 종료 코드 1로 끝남.  
+> 해당하는 경우는 `marker_ids` 밖의 base marker, 길이가 6N이 아닌 `marker_offsets`, 그룹 안의 중복 마커 ID, 중복 그룹 이름, 빈 `marker_ids`임.
+
 > **v3.0.0 ABI break**
 >
-> - yaml: `group_names` + `groups.<name>.{...}` 스키마가 필수. 최상위 `marker_ids` / `marker_offsets` / `target_points`를 쓰던 이전 단일 그룹 형식은 지원 종료
+> - yaml: `group_names` + `groups.<name>.{...}` 스키마만 지원. 최상위 `marker_ids` / `marker_offsets` / `target_points`를 쓰던 이전 단일 그룹 형식은 지원 종료
 > - srv: `TargetPointPose.srv` request에 `string group_name` 필드 추가. 빈 문자열은 `group_names`의 첫 그룹을 지칭
 > - 출력: `target_points` 개념 제거. 그룹당 base marker pose 1개만 내보내므로 `PoseArray.poses[i]`가 `group_names[i]`와 1:1 매핑
 
@@ -717,13 +726,13 @@ pose_estimator_node:
 
 **Published 토픽**
 
-| 이름                                   | 타입                                        | QoS                            | 설명                                                              |
-| -------------------------------------- | ------------------------------------------- | ------------------------------ | ----------------------------------------------------------------- |
-| `/pose_estimator_node/target_poses`    | `geometry_msgs/PoseArray`                   | KEEP_LAST(10)                  | 그룹별 base marker pose. `group_names` 순서이며 실패 그룹은 NaN   |
-| `/pose_estimator_node/group_names`     | `std_msgs/String`                           | transient_local + KEEP_LAST(1) | 그룹 이름 CSV. 기동 직후 1회 publish되는 latched 토픽             |
-| `/pose_estimator_node/group_status`    | `std_msgs/UInt8MultiArray`                  | KEEP_LAST(10)                  | `group_names` 순서대로 0(invalid) / 1(valid)                      |
-| `/pose_estimator_node/detection_image` | `sensor_msgs/Image` (BGR8)                  | KEEP_LAST(10)                  | 전 그룹 검출 결과를 누적한 오버레이. 구독자가 없으면 publish 생략 |
-| `/pose_estimator_node/tag_detections`  | `apriltag_pose_estimator_msgs/TagDetection` | KEEP_LAST(10)                  | 디버그용 raw 검출. multi-group에서는 첫 그룹의 rvec/tvec          |
+| 이름                                   | 타입                                        | QoS                            | 설명                                                                 |
+| -------------------------------------- | ------------------------------------------- | ------------------------------ | -------------------------------------------------------------------- |
+| `/pose_estimator_node/target_poses`    | `geometry_msgs/PoseArray`                   | KEEP_LAST(10)                  | 그룹별 base marker pose. `group_names` 순서이며 실패 그룹은 NaN      |
+| `/pose_estimator_node/group_names`     | `std_msgs/String`                           | transient_local + KEEP_LAST(1) | 그룹 이름 CSV. 기동 직후와 정의 교체마다 publish, 정의가 없으면 `""` |
+| `/pose_estimator_node/group_status`    | `std_msgs/UInt8MultiArray`                  | KEEP_LAST(10)                  | `group_names` 순서대로 0(invalid) / 1(valid)                         |
+| `/pose_estimator_node/detection_image` | `sensor_msgs/Image` (BGR8)                  | KEEP_LAST(10)                  | 전 그룹 검출 결과를 누적한 오버레이. 구독자가 없으면 publish 생략    |
+| `/pose_estimator_node/tag_detections`  | `apriltag_pose_estimator_msgs/TagDetection` | KEEP_LAST(10)                  | 디버그용 raw 검출. multi-group에서는 첫 그룹의 rvec/tvec             |
 
 **Subscribed 토픽**
 
@@ -739,6 +748,7 @@ pose_estimator_node:
 | 이름                                     | 타입                                           | 제공 노드           | 설명                                   |
 | ---------------------------------------- | ---------------------------------------------- | ------------------- | -------------------------------------- |
 | `/pose_estimator_node/target_point_pose` | `apriltag_pose_estimator_msgs/TargetPointPose` | pose_estimator_node | 지정 그룹의 최신 base marker pose 조회 |
+| `/pose_estimator_node/set_marker_groups` | `apriltag_pose_estimator_msgs/SetMarkerGroups` | pose_estimator_node | 마커 그룹 정의 전체 교체               |
 
 **커스텀 메시지**
 
@@ -768,6 +778,59 @@ geometry_msgs/PoseArray poses           # 해당 그룹의 base marker pose (요
 ```
 
 > 알 수 없는 그룹 이름, 유효한 최신 pose 부재, `request_time`보다 오래된 검출은 모두 `success: false`와 사유 메시지로 응답.
+
+`MarkerGroup.msg`
+
+```msg
+string name                             # 그룹 이름 (비어 있지 않고 겹치지 않음)
+int32[] marker_ids                      # 마커 ID (그룹 안에서 겹치지 않음)
+int32 base_marker_id                    # base marker ID (marker_ids 중 하나)
+float64[] marker_offsets                # 마커별 [x, y, z, roll, pitch, yaw] 6개 값 (m, rad, base marker 좌표계)
+```
+
+`SetMarkerGroups.srv`
+
+```srv
+# Request
+string tag_family                       # tag36h11 또는 tagStandard41h12
+float64 tag_size                        # 태그 크기 (m, 유한한 값이며 > 0)
+MarkerGroup[] groups                    # 그룹 정의 (빈 배열 = 정의 삭제)
+---
+# Response
+bool success                            # 적용 여부
+string message                          # 상태 또는 거부 사유
+```
+
+서비스 호출은 YAML에서 읽은 그룹을 포함해 기존 정의 전체를 교체하며, `groups`의 각 항목은 YAML의 `groups.<name>.{marker_ids, base_marker_id, marker_offsets}`와 같은 뜻이며, 검사 규칙은 아래와 같음.
+
+- **그룹 이름** : 비어 있거나 다른 그룹과 겹칠 수 없음
+- **그룹 내용** : `marker_ids`는 비어 있거나 그룹 안에서 겹칠 수 없고, `base_marker_id`는 그 `marker_ids` 안에 있어야 하며, `marker_offsets`의 길이는 마커 수의 6배여야 함
+- **태그 설정** : `tag_size`는 유한한 값이면서 0보다 커야 하고(inf와 NaN은 거부함), `tag_family`는 검출기가 지원하는 값이어야 함
+
+규칙을 어기면 `success: false`와 한 줄 사유로 응답하고 기존 정의를 유지하며, 적용에 성공하면 `group_names` 토픽을 다시 publish하고, `tag_family`나 `tag_size`가 바뀌었으면 검출기를 다시 만듦.
+
+아래 예시는 [pose_estimator.yaml](apriltag_pose_estimator/config/pose_estimator.yaml)의 두 그룹을 서비스 요청으로 옮긴 것임.
+
+```bash
+ros2 service call /pose_estimator_node/set_marker_groups \
+  apriltag_pose_estimator_msgs/srv/SetMarkerGroups "
+tag_family: tagStandard41h12
+tag_size: 0.02778
+groups:
+- name: default
+  marker_ids: [0, 1, 2]
+  base_marker_id: 1
+  marker_offsets: [-0.065, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.0,   0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.065, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: secondary
+  marker_ids: [10, 11, 12]
+  base_marker_id: 11
+  marker_offsets: [-0.065, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.0,   0.0, 0.0, 0.0, 0.0, 0.0,
+                    0.065, 0.0, 0.0, 0.0, 0.0, 0.0]
+"
+```
 
 **네트워크 구성 (Docker)**
 
@@ -816,7 +879,7 @@ Detected 0 tags: []
 
 해결:
 
-- `tag_family`가 실제 인쇄한 패밀리와 같은지 확인 (`tag36h11` / `tagStandard41h12` 외에는 `tag36h11`로 대체됨)
+- `tag_family`가 실제 인쇄한 패밀리와 같은지 확인 (YAML에서 `tag36h11` / `tagStandard41h12` 외의 값을 주면 `tag36h11`로 대체되고, `~/set_marker_groups`는 지원하지 않는 패밀리를 거부함)
 - `tag_size`를 검은 사각형 한 변의 실측값(m)으로 지정
 - 조명을 균일하게 하고 그림자·반사를 줄일 것
 - 카메라와 태그 거리 0.3~3 m, 입사각 45도 이내 권장
@@ -906,7 +969,21 @@ ros2 run apriltag_pose_visualizer pose_visualizer_node --ros-args \
 
 - `DISPLAY` 또는 `WAYLAND_DISPLAY`가 비어 있으면 창을 열지 않고 경고만 출력
 - Docker에서는 [run.sh](docker/run.sh)로 진입해 X11 마운트와 `DISPLAY` 전달을 받을 것
-- headless 운용이면 `show_service_result_window: false`로 두고 `detection_image` 토픽을 사용
+- headless 운용이면 `show_service_result_window: false`로 두고 `detection_image` 토픽을 사용. 이 값이 `false`이면 노드는 디스플레이 없이 동작
+- 이 값이 `true`인데 디스플레이가 없으면 기동 시 `OpenCV GUI unavailable` WARN을 남기고 계속 동작
+
+### 8. 그룹 미정의 경고가 반복될 때
+
+증상:
+
+```
+[WARN] No marker groups defined: set group_names or call ~/set_marker_groups
+```
+
+해결:
+
+- YAML에 `group_names`가 없고 `~/set_marker_groups` 호출도 아직 없거나, G=0 요청으로 정의가 지워진 상태이며, camera info를 받은 뒤 영상이 들어오는 동안 5초마다 출력됨
+- `ros2 topic echo /pose_estimator_node/group_names --once`로 현재 정의를 확인하고, 빈 문자열이면 YAML에 그룹을 정의하거나 `~/set_marker_groups`를 호출할 것
 
 ---
 
