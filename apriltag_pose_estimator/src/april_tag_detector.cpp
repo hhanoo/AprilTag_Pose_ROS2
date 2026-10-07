@@ -19,7 +19,8 @@ AprilTagDetector::AprilTagDetector(const std::string& tag_family, float tag_size
         tf_ = tagStandard41h12_create();
     } else {
         std::cerr << "Unknown tag family: " << tag_family << ", using tag36h11" << std::endl;
-        tf_ = tag36h11_create();
+        tf_         = tag36h11_create();
+        tag_family_ = "tag36h11";  // Lets the destructor free tf_
     }
 
     apriltag_detector_add_family(td_, tf_);
