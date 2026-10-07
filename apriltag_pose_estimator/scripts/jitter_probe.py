@@ -324,20 +324,20 @@ def main() -> None:
             rolls.append(r)
             pitches.append(pi)
             yaws.append(ya)
-                if csv_writer is not None:
-                    csv_writer.writerow(
-                        [
-                            k,
-                            1,
-                            f"{x_mm:.4f}",
-                            f"{y_mm:.4f}",
-                            f"{z_mm:.4f}",
-                            f"{r:.4f}",
-                            f"{pi:.4f}",
-                            f"{ya:.4f}",
-                            "",
-                        ]
-                    )
+            if csv_writer is not None:
+                csv_writer.writerow(
+                    [
+                        k,
+                        1,
+                        f"{x_mm:.4f}",
+                        f"{y_mm:.4f}",
+                        f"{z_mm:.4f}",
+                        f"{r:.4f}",
+                        f"{pi:.4f}",
+                        f"{ya:.4f}",
+                        "",
+                    ]
+                )
         time.sleep(args.interval)
 
     elapsed = time.time() - t0
