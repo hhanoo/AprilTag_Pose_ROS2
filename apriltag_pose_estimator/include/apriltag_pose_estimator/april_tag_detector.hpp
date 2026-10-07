@@ -33,17 +33,6 @@ class AprilTagDetector {
         const cv::Mat& dist_coeffs     // Distortion coefficients
     );
 
-    // ========================================================================
-    // Visualization Functions
-    // ========================================================================
-    void drawDetections(
-        cv::Mat&                         image,          // Image to draw on
-        const std::vector<TagDetection>& detections,     // Detected tags
-        const cv::Mat&                   camera_matrix,  // Camera intrinsic matrix
-        const cv::Mat&                   dist_coeffs,    // Distortion coefficients
-        float                            tag_size        // Tag size in meters
-    );
-
    private:
     // ========================================================================
     // Member Variables

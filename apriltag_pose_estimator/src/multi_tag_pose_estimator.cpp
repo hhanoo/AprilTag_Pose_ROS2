@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <iostream>
 #include <stdexcept>
 
 namespace apriltag_pose_estimator {

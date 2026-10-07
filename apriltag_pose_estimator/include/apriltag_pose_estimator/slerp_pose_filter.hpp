@@ -37,9 +37,6 @@ class PoseFilter {
     // 필터 상태 초기화 (검출 실패 후 재시작 시 사용)
     void reset();
 
-    // 필터가 초기화되었는지 확인
-    bool isInitialized() const { return initialized_; }
-
    private:
     // Quaternion 정규화 (w >= 0 보장하여 sign-flip 방지)
     Eigen::Quaternionf normalizeQuaternion(const Eigen::Quaternionf& q) const;
