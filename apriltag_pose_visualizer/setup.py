@@ -5,7 +5,7 @@ package_name = "apriltag_pose_visualizer"
 setup(
     # [Metadata]
     name=package_name,
-    version="3.3.0",
+    version="3.4.0",
     # [Packages]
     packages=find_packages(exclude=["test"]),
     # [Data files]
