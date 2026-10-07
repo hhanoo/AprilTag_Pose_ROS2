@@ -33,6 +33,8 @@ class AprilTagDetector {
         const cv::Mat& dist_coeffs     // Distortion coefficients
     );
 
+    static bool isSupportedFamily(const std::string& tag_family);  // True if the constructor can create it
+
    private:
     // ========================================================================
     //  MEMBERS  -  used by detect()

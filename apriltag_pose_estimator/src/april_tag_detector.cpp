@@ -124,4 +124,8 @@ std::vector<TagDetection> AprilTagDetector::detect(
     return detections;
 }
 
+bool AprilTagDetector::isSupportedFamily(const std::string& tag_family) {
+    return tag_family == "tag36h11" || tag_family == "tagStandard41h12";
+}
+
 }  // namespace apriltag_pose_estimator

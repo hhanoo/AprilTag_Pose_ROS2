@@ -46,6 +46,7 @@ include_directories(
 # =========================================================
 add_library(${PROJECT_NAME}_lib
     src/april_tag_detector.cpp
+    src/group_config.cpp
     src/multi_tag_pose_estimator.cpp
     src/slerp_pose_filter.cpp
 )
@@ -116,6 +117,13 @@ if(BUILD_TESTING)
         test/test_multi_tag_pose_estimator.cpp
     )
     target_link_libraries(test_multi_tag_pose_estimator
+        ${PROJECT_NAME}_lib
+    )
+
+    ament_add_gtest(test_group_config
+        test/test_group_config.cpp
+    )
+    target_link_libraries(test_group_config
         ${PROJECT_NAME}_lib
     )
 endif()

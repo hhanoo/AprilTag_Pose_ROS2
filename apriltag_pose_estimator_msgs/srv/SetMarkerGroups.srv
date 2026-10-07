@@ -1,0 +1,11 @@
+# Service to replace all marker group definitions at runtime
+# A call also replaces groups loaded from yaml
+
+# Request
+string tag_family                       # AprilTag family (tag36h11, tagStandard41h12)
+float64 tag_size                        # Tag size in meters (finite, > 0)
+MarkerGroup[] groups                    # Group definitions (empty = clear all groups)
+---
+# Response
+bool success                            # Whether the definition was applied
+string message                          # Status message

@@ -29,8 +29,10 @@ find_package(builtin_interfaces REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   # Messages
   "msg/TagDetection.msg"
+  "msg/MarkerGroup.msg"
   # Services
   "srv/TargetPointPose.srv"
+  "srv/SetMarkerGroups.srv"
   DEPENDENCIES std_msgs geometry_msgs builtin_interfaces
 )
 

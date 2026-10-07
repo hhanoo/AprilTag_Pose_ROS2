@@ -16,34 +16,28 @@
 #include <vector>
 
 #include "apriltag_pose_estimator/april_tag_detector.hpp"
+#include "apriltag_pose_estimator/group_config.hpp"
 #include "apriltag_pose_estimator/multi_tag_pose_estimator.hpp"
 #include "apriltag_pose_estimator/tag_config.hpp"
 #include "apriltag_pose_estimator_msgs/msg/tag_detection.hpp"
+#include "apriltag_pose_estimator_msgs/srv/set_marker_groups.hpp"
 #include "apriltag_pose_estimator_msgs/srv/target_point_pose.hpp"
 
 namespace apriltag_pose_estimator {
 
-// Per-group config parsed from yaml (groups.<name>.{...})
-// Each group outputs the base marker pose (camera frame). No per-target offsets.
-struct GroupConfig {
-    std::vector<int64_t> marker_ids;      // Marker IDs
-    int64_t              base_marker_id;  // Base marker ID
-    std::vector<double>  marker_offsets;  // 6N flat (T_base <- marker_i)
-};
-
 class PoseEstimatorNode : public rclcpp::Node {
    public:
     // ========================================================================
-    // Constructor / Destructor
+    //  LIFECYCLE  -  called by main
     // ========================================================================
     PoseEstimatorNode();
     ~PoseEstimatorNode() = default;
 
    private:
     // ========================================================================
-    // Callbacks
+    //  ROS CALLBACKS  -  called by the executor
     // ========================================================================
-    // * Subscribers
+    // ----------------- Subscribers -----------------
     void imageCallback(
         const sensor_msgs::msg::Image::SharedPtr msg  // Camera image message
     );
@@ -51,60 +45,55 @@ class PoseEstimatorNode : public rclcpp::Node {
         const sensor_msgs::msg::CameraInfo::SharedPtr msg  // Camera info message
     );
 
-    // * Services Servers
+    // ----------------- Services -----------------
     void targetPointPoseServiceCallback(
         std::shared_ptr<apriltag_pose_estimator_msgs::srv::TargetPointPose::Request>  request,
         std::shared_ptr<apriltag_pose_estimator_msgs::srv::TargetPointPose::Response> response);
+    void setMarkerGroupsServiceCallback(
+        std::shared_ptr<apriltag_pose_estimator_msgs::srv::SetMarkerGroups::Request>  request,
+        std::shared_ptr<apriltag_pose_estimator_msgs::srv::SetMarkerGroups::Response> response);
 
     // ========================================================================
-    // Group Parameter Parsing
+    //  INTERNAL  -  called by the constructor and callbacks
     // ========================================================================
-    // yaml must define non-empty group_names (multi-group only since v3.0.0).
-    void parseGroupsFromParams();
+    // ----------------- Group definition -----------------
+    void parseGroupsFromParams();  // Empty group_names starts the node with zero groups
+    void resetGroupState();        // Caller holds detection_mutex_
+    void buildEstimators();        // Caller holds detection_mutex_ and has camera info
+    void logGroups();
 
-    // ========================================================================
-    // Publishers / Service Helpers
-    // ========================================================================
-    void                     publishGroupNamesLatched();                               // Once at startup (transient_local)
+    // ----------------- Publishing -----------------
+    void                     publishGroupNamesLatched();                               // Re-sent on each definition change
     void                     publishTagDetection(const std::string& reference_group);  // Use reference_group's rvec/tvec
     geometry_msgs::msg::Pose matrixToPose(const Eigen::Matrix4f& matrix);
     geometry_msgs::msg::Pose makeNanPose();  // Fill failed groups
 
     // ========================================================================
-    // Detector / Estimator
+    //  MEMBERS  -  used by callbacks and internals
     // ========================================================================
+    // ----------------- Members: detector / estimator -----------------
     std::unique_ptr<AprilTagDetector>                             detector_;    // Single, group-agnostic
     std::map<std::string, std::unique_ptr<MultiTagPoseEstimator>> estimators_;  // Per-group
 
-    // ========================================================================
-    // ROS2 Communication
-    // ========================================================================
-    // Subscribers
-    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr      image_sub_;        // Image subscriber
-    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;  // Camera info subscriber
+    // ----------------- Members: ROS communication -----------------
+    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr                       image_sub_;                 // Image subscriber
+    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr                  camera_info_sub_;           // Camera info subscriber
+    rclcpp::Publisher<apriltag_pose_estimator_msgs::msg::TagDetection>::SharedPtr  tag_detection_pub_;         // Raw detection (debug)
+    rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr                    target_poses_pub_;          // Per-group base marker pose
+    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr                            group_names_pub_;           // Latched group names CSV
+    rclcpp::Publisher<std_msgs::msg::UInt8MultiArray>::SharedPtr                   group_status_pub_;          // Per-group valid bits
+    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr                          detection_image_pub_;       // BGR8 overlay
+    rclcpp::Service<apriltag_pose_estimator_msgs::srv::TargetPointPose>::SharedPtr target_point_pose_server_;  // Pose query
+    rclcpp::Service<apriltag_pose_estimator_msgs::srv::SetMarkerGroups>::SharedPtr set_marker_groups_server_;  // Group definition
 
-    // Publishers
-    rclcpp::Publisher<apriltag_pose_estimator_msgs::msg::TagDetection>::SharedPtr tag_detection_pub_;    // Raw detection (debug)
-    rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr                   target_poses_pub_;     // Per-group base marker pose
-    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr                           group_names_pub_;      // Latched group names CSV
-    rclcpp::Publisher<std_msgs::msg::UInt8MultiArray>::SharedPtr                  group_status_pub_;     // Per-group valid bits
-    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr                         detection_image_pub_;  // BGR8 overlay
-
-    // Services
-    rclcpp::Service<apriltag_pose_estimator_msgs::srv::TargetPointPose>::SharedPtr target_point_pose_server_;
-
-    // ========================================================================
-    // Camera Info
-    // ========================================================================
+    // ----------------- Members: camera info -----------------
     cv::Mat     camera_matrix_;                    // Camera intrinsic matrix (3x3)
     cv::Mat     dist_coeffs_;                      // Distortion coefficients
     bool        camera_info_received_;             // Camera info received flag
     std::string camera_frame_;                     // Camera frame ID
     bool        use_distortion_from_camera_info_;  // Use distortion coefficients from camera_info.d
 
-    // ========================================================================
-    // Common Parameters
-    // ========================================================================
+    // ----------------- Members: common parameters -----------------
     double      tag_size_;                    // Tag size in meters
     std::string tag_family_;                  // AprilTag family
     bool        publish_detection_image_;     // Publish detection_image (skip if no subscriber)
@@ -112,9 +101,7 @@ class PoseEstimatorNode : public rclcpp::Node {
     int         display_width_;               // Display window width (0 = original)
     int         display_height_;              // Display window height (0 = original)
 
-    // ========================================================================
-    // Topic / Service Names
-    // ========================================================================
+    // ----------------- Members: topic names -----------------
     std::string camera_topic_;               // Input camera image topic
     std::string camera_info_topic_;          // Input camera info topic
     std::string tag_detection_topic_;        // Output: raw TagDetection (debug)
@@ -124,25 +111,19 @@ class PoseEstimatorNode : public rclcpp::Node {
     std::string detection_image_topic_;      // Output: BGR8 overlay image
     std::string target_point_pose_service_;  // Service name
 
-    // ========================================================================
-    // Multi-Group State
-    // ========================================================================
-    std::vector<std::string>           group_names_;  // Publish/iteration order (yaml declaration order)
-    std::map<std::string, GroupConfig> group_configs_;
+    // ----------------- Members: multi-group state -----------------
+    std::vector<std::string>           group_names_;        // Publish/iteration order
+    std::map<std::string, GroupConfig> group_configs_;      // Config per group name
+    std::vector<int>                   last_detected_ids_;  // For change-detection logging
 
-    // For change-detection logging
-    std::vector<int> last_detected_ids_;
-
-    // ========================================================================
-    // Latest Detection Results (Per Group, for service)
-    // ========================================================================
-    std::mutex                             detection_mutex_;
-    std::map<std::string, bool>            latest_valid_per_group_;  // Last estimate success per group
-    std::map<std::string, cv::Mat>         latest_rvec_per_group_;
-    std::map<std::string, cv::Mat>         latest_tvec_per_group_;
+    // ----------------- Members: latest results -----------------
+    std::mutex                             detection_mutex_;                  // Guards detector, groups and results
+    std::map<std::string, bool>            latest_valid_per_group_;           // Last estimate success per group
+    std::map<std::string, cv::Mat>         latest_rvec_per_group_;            // Last rvec per group
+    std::map<std::string, cv::Mat>         latest_tvec_per_group_;            // Last tvec per group
     std::map<std::string, Eigen::Matrix4f> latest_base_transform_per_group_;  // T_camera <- base_marker
     cv::Mat                                latest_vis_image_;                 // Single image with all-group overlays
-    rclcpp::Time                           latest_timestamp_;
+    rclcpp::Time                           latest_timestamp_;                 // Stamp of the last processed image
 };
 
 }  // namespace apriltag_pose_estimator
