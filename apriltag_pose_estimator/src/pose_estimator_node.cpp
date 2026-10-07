@@ -81,7 +81,13 @@ PoseEstimatorNode::PoseEstimatorNode()
     parseGroupsFromParams();
 
     // ---------- OpenCV GUI Thread ----------
-    cv::startWindowThread();
+    if (show_service_result_window_) {
+        try {
+            cv::startWindowThread();
+        } catch (const cv::Exception& e) {
+            RCLCPP_WARN(this->get_logger(), "OpenCV GUI unavailable: %s", e.what());
+        }
+    }
 
     // ---------- Detector ----------
     detector_ = std::make_unique<AprilTagDetector>(tag_family_, tag_size_);
