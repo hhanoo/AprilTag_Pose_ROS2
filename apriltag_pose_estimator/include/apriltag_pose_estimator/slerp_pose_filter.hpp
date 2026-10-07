@@ -15,6 +15,10 @@
 #include <Eigen/Geometry>
 
 namespace apriltag_pose_estimator {
+
+// ========================================================================
+//  CONFIGURATION  -  read by PoseFilter
+// ========================================================================
 // 필터 설정 구조체
 // 각 파라미터의 의미와 조정 방법이 주석으로 설명되어 있습니다.
 struct PoseFilterConfig {
@@ -29,8 +33,14 @@ struct PoseFilterConfig {
 // Quaternion SLERP EMA 포즈 필터 클래스
 class PoseFilter {
    public:
+    // ========================================================================
+    //  LIFECYCLE  -  called by MultiTagPoseEstimator
+    // ========================================================================
     explicit PoseFilter(const PoseFilterConfig& config = PoseFilterConfig{});
 
+    // ========================================================================
+    //  FILTERING  -  called by MultiTagPoseEstimator
+    // ========================================================================
     // 메인 인터페이스: raw 4x4 pose → 필터링된 4x4 pose 반환
     Eigen::Matrix4f filter(const Eigen::Matrix4f& rawPose);
 
@@ -38,16 +48,23 @@ class PoseFilter {
     void reset();
 
    private:
+    // ========================================================================
+    //  INTERNAL  -  called by filter()
+    // ========================================================================
     // Quaternion 정규화 (w >= 0 보장하여 sign-flip 방지)
     Eigen::Quaternionf normalizeQuaternion(const Eigen::Quaternionf& q) const;
 
     // 적응형 alpha 계산 (변화량에 따라 minAlpha ~ maxAlpha 보간)
     float computeAdaptiveAlpha(float changeMagnitude, float stationaryThresh, float movingThresh) const;
 
-    PoseFilterConfig   config_;
-    bool               initialized_ = false;
-    Eigen::Quaternionf filteredRotation_;
-    Eigen::Vector3f    filteredTranslation_;
+    // ========================================================================
+    //  MEMBERS  -  used by filter()
+    // ========================================================================
+    // ----------------- Members: filter state -----------------
+    PoseFilterConfig   config_;               // Smoothing thresholds
+    bool               initialized_ = false;  // First pose received
+    Eigen::Quaternionf filteredRotation_;     // Filtered rotation
+    Eigen::Vector3f    filteredTranslation_;  // Filtered translation (m)
 };
 
 }  // namespace apriltag_pose_estimator

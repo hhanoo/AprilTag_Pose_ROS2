@@ -13,13 +13,13 @@ from launch_ros.parameter_descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
 
 
+# ========================================================================
+#  LAUNCH SETUP  -  called by OpaqueFunction
+# ========================================================================
 def launch_setup(context):
     """Setup launch nodes with evaluated launch configurations"""
 
-    # =========================================================
-    # Arguments
-    # =========================================================
-    # Launch Configuration Arguments
+    # 1. Read launch arguments
     config_file = LaunchConfiguration("config_file")
     show_service_result_window = LaunchConfiguration("show_service_result_window")
     camera_topic = LaunchConfiguration("camera_topic")
@@ -27,12 +27,12 @@ def launch_setup(context):
     tag_family = LaunchConfiguration("tag_family")
     tag_size = LaunchConfiguration("tag_size")
 
-    # Base Parameters
+    # 2. Base parameters from the YAML file
     parameters = [
         ParameterFile(config_file, allow_substs=True),
     ]
 
-    # Optional Overrides
+    # 3. Append non-empty overrides
     if camera_topic.perform(context) != "":
         parameters.append(
             {
@@ -64,10 +64,7 @@ def launch_setup(context):
             }
         )
 
-    # =========================================================
-    # Nodes
-    # =========================================================
-    # AprilTag pose estimator node
+    # 4. Pose estimator node
     pose_estimator_node = Node(
         package="apriltag_pose_estimator",
         executable="pose_estimator_node",
@@ -76,9 +73,7 @@ def launch_setup(context):
         parameters=parameters,
     )
 
-    # =========================================================
-    # Nodes to Start
-    # =========================================================
+    # 5. Nodes to start
     nodes_to_start = [
         pose_estimator_node,
     ]
@@ -86,15 +81,15 @@ def launch_setup(context):
     return nodes_to_start
 
 
+# ========================================================================
+#  LAUNCH DESCRIPTION  -  called by ros2 launch
+# ========================================================================
 def generate_launch_description():
     """Generate launch description with declared arguments"""
 
-    # =========================================================
-    # Declare Launch Arguments
-    # =========================================================
+    # 1. Declare core arguments
     declared_arguments = []
 
-    # Core Arguments
     declared_arguments.append(
         DeclareLaunchArgument(
             "config_file",
@@ -117,7 +112,7 @@ def generate_launch_description():
         )
     )
 
-    # Optional Overrides (empty = disabled)
+    # 2. Declare optional overrides (empty = disabled)
     declared_arguments.append(
         DeclareLaunchArgument(
             "camera_topic",
@@ -150,9 +145,7 @@ def generate_launch_description():
         )
     )
 
-    # =========================================================
-    # Launch Description
-    # =========================================================
+    # 3. Build the launch description
     return LaunchDescription(
         declared_arguments + [OpaqueFunction(function=launch_setup)]
     )

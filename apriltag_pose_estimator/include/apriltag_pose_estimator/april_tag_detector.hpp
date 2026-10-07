@@ -16,7 +16,7 @@ namespace apriltag_pose_estimator {
 class AprilTagDetector {
    public:
     // ========================================================================
-    // Constructor / Destructor
+    //  LIFECYCLE  -  called by PoseEstimatorNode
     // ========================================================================
     AprilTagDetector(
         const std::string& tag_family,  // Tag family name (tag36h11, tagStandard41h12, etc.)
@@ -25,7 +25,7 @@ class AprilTagDetector {
     ~AprilTagDetector();
 
     // ========================================================================
-    // Detection Functions
+    //  DETECTION  -  called by PoseEstimatorNode
     // ========================================================================
     std::vector<TagDetection> detect(
         const cv::Mat& image,          // Input image (grayscale or BGR)
@@ -35,8 +35,9 @@ class AprilTagDetector {
 
    private:
     // ========================================================================
-    // Member Variables
+    //  MEMBERS  -  used by detect()
     // ========================================================================
+    // ----------------- Members: detector state -----------------
     apriltag_detector_t* td_;
     apriltag_family_t*   tf_;
     std::string          tag_family_;

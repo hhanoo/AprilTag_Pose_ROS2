@@ -7,7 +7,7 @@
 namespace apriltag_pose_estimator {
 
 // ========================================================================
-// Constructor
+//  LIFECYCLE  -  called by PoseEstimatorNode
 // ========================================================================
 MultiTagPoseEstimator::MultiTagPoseEstimator(
     const std::vector<int>&   marker_ids,
@@ -20,14 +20,14 @@ MultiTagPoseEstimator::MultiTagPoseEstimator(
       tag_size_(tag_size),
       camera_matrix_(camera_matrix.clone()),
       dist_coeffs_(dist_coeffs.clone()) {
-    // Set base marker ID
+    // 1. Resolve base marker ID
     if (base_marker_id == -1) {
         base_marker_id_ = marker_ids[0];
     } else {
         base_marker_id_ = base_marker_id;
     }
 
-    // Find base marker index
+    // 2. Locate base marker index
     base_index_ = -1;
     for (size_t i = 0; i < marker_ids_.size(); i++) {
         if (marker_ids_[i] == base_marker_id_) {
@@ -40,14 +40,14 @@ MultiTagPoseEstimator::MultiTagPoseEstimator(
             "MultiTagPoseEstimator: base_marker_id not found in marker_ids");
     }
 
-    // Validate flat list length: 6 values per marker
+    // 3. Validate offsets length (6 per marker)
     const size_t N = marker_ids_.size();
     if (marker_offsets_6n.size() != N * 6) {
         throw std::invalid_argument(
             "MultiTagPoseEstimator: marker_offsets must have size 6 * marker_ids.size()");
     }
 
-    // Compile per-marker T_base <- marker_i (rotation order: Rz * Ry * Rx)
+    // 4. Build T_base <- marker_i (R = Rz * Ry * Rx)
     marker_T_base_to_marker_.clear();
     marker_T_base_to_marker_.reserve(N);
     for (size_t i = 0; i < N; i++) {
@@ -58,7 +58,7 @@ MultiTagPoseEstimator::MultiTagPoseEstimator(
         float p  = marker_offsets_6n[i * 6 + 4];
         float yw = marker_offsets_6n[i * 6 + 5];
 
-        // base_marker entry is identity by definition.
+        // [Base marker]
         if (static_cast<int>(i) == base_index_) {
             x = y = z = r = p = yw = 0.0f;
         }
@@ -76,7 +76,7 @@ MultiTagPoseEstimator::MultiTagPoseEstimator(
 }
 
 // ========================================================================
-// Pose Estimation Functions
+//  ESTIMATION  -  called by PoseEstimatorNode
 // ========================================================================
 bool MultiTagPoseEstimator::estimate(
     const std::vector<TagDetection>& tags,
@@ -84,30 +84,30 @@ bool MultiTagPoseEstimator::estimate(
     cv::Mat&                         rvec,
     cv::Mat&                         tvec,
     Eigen::Matrix4f&                 base_transform_out) {
-    // 1. Make a dictionary for fast lookup: tag_id → tag
+    // 1. Index detected tags by ID
     std::map<int, TagDetection> tag_dict;
     for (const auto& tag : tags) {
         tag_dict[tag.id] = tag;
     }
 
-    // 2. Check if all required marker IDs are found in the detected tags
+    // 2. Require every marker of the group
     for (int marker_id : marker_ids_) {
         if (tag_dict.find(marker_id) == tag_dict.end()) {
             registerMiss();
-            return false;  // Not all required markers detected
+            return false;
         }
     }
 
-    // 3. Prepare 3D (world) and 2D (image) correspondence arrays
+    // 3. Prepare 3D-2D correspondence arrays
     size_t                   num_markers = marker_ids_.size();
     std::vector<cv::Point3f> pt3D;
     std::vector<cv::Point2f> pt2D;
-    pt3D.reserve(num_markers * 4);  // Pre-allocate memory (4 corners per marker)
+    pt3D.reserve(num_markers * 4);  // 4 corners per marker
     pt2D.reserve(num_markers * 4);
 
     float a = tag_size_ / 2.0f;  // Half tag size
 
-    // Local marker corners (each marker's own frame, z = 0).
+    // [Local corners] (marker frame, z = 0)
     const std::array<Eigen::Vector4f, 4> local_corners = {
         Eigen::Vector4f(-a, +a, 0.0f, 1.0f),  // top-left
         Eigen::Vector4f(+a, +a, 0.0f, 1.0f),  // top-right
@@ -115,42 +115,38 @@ bool MultiTagPoseEstimator::estimate(
         Eigen::Vector4f(-a, -a, 0.0f, 1.0f),  // bottom-left
     };
 
-    // 4. Fill in pt3D and pt2D by following marker ID order.
-    //    pt3D is expressed in the base_marker frame so that solvePnP yields
-    //    the camera-to-base_marker transform directly.
+    // 4. Fill points in base frame so PnP yields T_cam <- base
     for (size_t i = 0; i < marker_ids_.size(); i++) {
         const int              marker_id = marker_ids_[i];
         const Eigen::Matrix4f& T         = marker_T_base_to_marker_[i];
 
-        // 4.1 Transform each local corner into base_marker frame
+        // [3D corners in base frame]
         for (const auto& c : local_corners) {
             Eigen::Vector4f p_base = T * c;
             pt3D.emplace_back(p_base.x(), p_base.y(), p_base.z());
         }
 
-        // 4.2 Use the tag's detected corners (2D image points)
+        // [2D detected corners]
         const auto& corners = tag_dict[marker_id].corners;
         pt2D.insert(pt2D.end(), corners.begin(), corners.end());
     }
 
-    // 5. Estimate camera pose using solvePnP (Using SOLVEPNP_ITERATIVE)
+    // 5. Solve PnP (SOLVEPNP_ITERATIVE)
     bool success     = cv::solvePnP(pt3D, pt2D, camera_matrix_, dist_coeffs_, rvec, tvec);
-    bool reused_pose = false;  // True if last pose is reused
+    bool reused_pose = false;
 
     if (!success) {
         registerMiss();
-        return false;  // Pose estimation failed
+        return false;
     }
 
-    // 6. Reprojection Error-based Outlier Rejection
-    // 추정된 pose로 3D 포인트를 이미지에 재투영하여 평균 거리를 계산하고,
-    // 임계값(max_reproj_error_) 초과 시 비정상 프레임으로 판단하여 이전 유효 pose를 사용
+    // 6. Reject outliers by mean reprojection error
     {
-        // 6.1 Reproject 3D points to image plane
+        // [Reproject]
         std::vector<cv::Point2f> projected;
         cv::projectPoints(pt3D, rvec, tvec, camera_matrix_, dist_coeffs_, projected);
 
-        // 6.2 Calculate mean reprojection error
+        // [Mean error]
         double totalErr = 0.0;
         for (size_t i = 0; i < pt2D.size(); ++i) {
             double dx = projected[i].x - pt2D[i].x;
@@ -159,7 +155,7 @@ bool MultiTagPoseEstimator::estimate(
         }
         double meanReprojErr = totalErr / pt2D.size();
 
-        // 6.3 Outlier Rejection (reuse last pose up to max_pose_reuse_ frames)
+        // [Reuse last pose up to max_pose_reuse_ frames]
         if (meanReprojErr > max_reproj_error_) {
             if (has_last_valid_pose_ && reuse_count_ < max_pose_reuse_) {
                 rvec        = last_rvec_.clone();
@@ -178,11 +174,11 @@ bool MultiTagPoseEstimator::estimate(
         }
     }
 
-    // 7. Convert to 4x4 transformation matrix & SLERP 필터 적용
+    // 7. Apply SLERP filter to the 4x4 pose
     Eigen::Matrix4f T_cam_2_marker          = rvecTvecToMatrix(rvec, tvec);
     Eigen::Matrix4f T_cam_2_marker_filtered = pose_filter_.filter(T_cam_2_marker);
 
-    // 7.1 Update rvec/tvec to filtered values
+    // [Filtered rvec/tvec]
     {
         cv::Mat R_f(3, 3, CV_64F);
         for (int r = 0; r < 3; r++)
@@ -194,10 +190,10 @@ bool MultiTagPoseEstimator::estimate(
         tvec.at<double>(2) = T_cam_2_marker_filtered(2, 3);
     }
 
-    // 8. Output: filtered base marker pose (camera frame)
+    // 8. Output filtered base marker pose
     base_transform_out = T_cam_2_marker_filtered;
 
-    // 9. Visualize the base marker pose using axes (skip reused poses)
+    // 9. Draw base marker axes (skip reused poses)
     if (!reused_pose) {
         cv::drawFrameAxes(img, camera_matrix_, dist_coeffs_, rvec, tvec, tag_size_);
     }
@@ -206,22 +202,8 @@ bool MultiTagPoseEstimator::estimate(
     return true;
 }
 
-void MultiTagPoseEstimator::resetStaleState() {
-    has_last_valid_pose_ = false;
-    reuse_count_         = 0;
-    pose_filter_.reset();
-}
-
-void MultiTagPoseEstimator::registerMiss() {
-    miss_count_++;
-    // Reset filter/cache after a long detection gap
-    if (miss_count_ >= max_miss_reset_) {
-        resetStaleState();
-    }
-}
-
 // ========================================================================
-// Utility Functions
+//  INTERNAL  -  called by estimate()
 // ========================================================================
 Eigen::Matrix4f MultiTagPoseEstimator::rvecTvecToMatrix(
     const cv::Mat& rvec,
@@ -238,6 +220,19 @@ Eigen::Matrix4f MultiTagPoseEstimator::rvecTvecToMatrix(
     }
 
     return T;
+}
+
+void MultiTagPoseEstimator::resetStaleState() {
+    has_last_valid_pose_ = false;
+    reuse_count_         = 0;
+    pose_filter_.reset();
+}
+
+void MultiTagPoseEstimator::registerMiss() {
+    miss_count_++;
+    if (miss_count_ >= max_miss_reset_) {
+        resetStaleState();
+    }
 }
 
 }  // namespace apriltag_pose_estimator

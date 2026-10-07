@@ -19,6 +19,9 @@ from rclpy.node import Node
 from apriltag_pose_estimator_msgs.srv import TargetPointPose
 
 
+# ========================================================================
+#  HELPERS  -  called by JitterProbe and main
+# ========================================================================
 def _pv_to_py(pv):
     """ParameterValue -> Python native value."""
     t = pv.type
@@ -77,6 +80,9 @@ def quat_to_rpy_deg(qx: float, qy: float, qz: float, qw: float) -> tuple:
     return roll * deg, pitch * deg, yaw * deg
 
 
+# ========================================================================
+#  SERVICE CLIENT  -  called by main
+# ========================================================================
 class JitterProbe(Node):
     def __init__(self, service_name: str, group_name: str = ""):
         super().__init__("jitter_probe")
@@ -110,6 +116,9 @@ class JitterProbe(Node):
         return {name: _pv_to_py(pv) for name, pv in zip(names, res.values)}
 
 
+# ========================================================================
+#  REPORTING  -  called by main
+# ========================================================================
 def _node_from_service(service_name: str) -> str:
     """Extract node name from a fully-qualified service name (first path segment)."""
     parts = service_name.strip("/").split("/")
@@ -157,7 +166,11 @@ def summarize(values: list, label: str, unit: str) -> str:
     )
 
 
+# ========================================================================
+#  ENTRY POINT  -  called by the command line
+# ========================================================================
 def main() -> None:
+    # 1. Parse arguments
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "-n",
@@ -211,7 +224,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # ---------- Log/CSV setup ----------
+    # 2. Open log and CSV files
     log_fp = None
     csv_fp = None
     csv_writer = None
@@ -243,13 +256,14 @@ def main() -> None:
         print(f"log : {log_path}")
         print(f"csv : {csv_path}")
 
+    # 3. Create the probe
     rclpy.init()
     probe = JitterProbe(args.service, group_name=args.group)
 
-    # ---------- Query node parameters (best-effort, multi-group) ----------
+    # 4. Print node parameters (best effort)
     if not args.no_params:
         target_node = args.node or _node_from_service(args.service)
-        # Step 1: get group_names + common params
+        # [Common params]
         common = probe.fetch_params(
             target_node, ["group_names", "tag_size", "tag_family"]
         )
@@ -257,11 +271,11 @@ def main() -> None:
             print(f"warning: could not fetch parameters from /{target_node}")
         else:
             group_names = common.get("group_names") or []
-            # Resolve target group: --group if given, else first group
+            # [Target group]
             target_group = (
                 args.group if args.group else (group_names[0] if group_names else "")
             )
-            # Step 2: fetch group-scoped params using dotted-name
+            # [Group params]
             group_params = {}
             if target_group:
                 prefix = f"groups.{target_group}."
@@ -276,7 +290,7 @@ def main() -> None:
                     )
                     or {}
                 )
-                # Strip prefix for display
+                # _print_node_config reads keys without the prefix
                 group_params = {k[len(prefix) :]: v for k, v in group_params.items()}
             print(f"queried node : /{target_node}")
             _print_node_config(
@@ -285,6 +299,7 @@ def main() -> None:
                 group_names,
             )
 
+    # 5. Call the service N times
     xs, ys, zs = [], [], []
     rolls, pitches, yaws = [], [], []
     fail_count = 0
@@ -310,7 +325,7 @@ def main() -> None:
             if csv_writer is not None:
                 csv_writer.writerow([k, 0, "", "", "", "", "", "", msg])
         else:
-            # multi-group v3.0.0+: PoseArray always contains exactly one pose (base marker)
+            # Response holds one pose: the base marker
             p = resp.poses.poses[0]
             x_mm = p.position.x * 1000.0
             y_mm = p.position.y * 1000.0
@@ -340,6 +355,7 @@ def main() -> None:
                 )
         time.sleep(args.interval)
 
+    # 6. Print summary
     elapsed = time.time() - t0
     ok = len(xs)
     print()
@@ -357,6 +373,7 @@ def main() -> None:
     print(summarize(pitches, "pitch", "deg"))
     print(summarize(yaws, "yaw", "deg"))
 
+    # 7. Release resources
     probe.destroy_node()
     rclpy.shutdown()
 

@@ -7,6 +7,9 @@
 
 namespace apriltag_pose_estimator {
 
+// ========================================================================
+//  DETECTION RESULT  -  produced by AprilTagDetector
+// ========================================================================
 struct TagDetection {
     int                      id;       // Tag ID
     Eigen::Matrix4f          pose;     // 4x4 transformation matrix (tag to camera)

@@ -5,14 +5,14 @@
 namespace apriltag_pose_estimator {
 
 // ========================================================================
-// Constructor / Destructor
+//  LIFECYCLE  -  called by PoseEstimatorNode
 // ========================================================================
 AprilTagDetector::AprilTagDetector(const std::string& tag_family, float tag_size)
     : tag_family_(tag_family), tag_size_(tag_size) {
-    // Create detector
+    // 1. Create detector
     td_ = apriltag_detector_create();
 
-    // Create tag family
+    // 2. Create tag family (unknown falls back to tag36h11)
     if (tag_family == "tag36h11") {
         tf_ = tag36h11_create();
     } else if (tag_family == "tagStandard41h12") {
@@ -25,7 +25,7 @@ AprilTagDetector::AprilTagDetector(const std::string& tag_family, float tag_size
 
     apriltag_detector_add_family(td_, tf_);
 
-    // Configure detector
+    // 3. Configure detector
     td_->quad_decimate = 2.0;
     td_->quad_sigma    = 0.0;
     td_->nthreads      = 4;
@@ -48,7 +48,7 @@ AprilTagDetector::~AprilTagDetector() {
 }
 
 // ========================================================================
-// Detection Functions
+//  DETECTION  -  called by PoseEstimatorNode
 // ========================================================================
 std::vector<TagDetection> AprilTagDetector::detect(
     const cv::Mat& image,
@@ -56,7 +56,7 @@ std::vector<TagDetection> AprilTagDetector::detect(
     const cv::Mat& dist_coeffs) {
     std::vector<TagDetection> detections;
 
-    // Convert to grayscale if needed
+    // 1. Convert to grayscale
     cv::Mat gray;
     if (image.channels() == 3) {
         cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
@@ -64,7 +64,7 @@ std::vector<TagDetection> AprilTagDetector::detect(
         gray = image.clone();
     }
 
-    // Create image_u8_t for apriltag library
+    // 2. Wrap as image_u8_t for the apriltag library
     image_u8_t im = {
         gray.cols,  // width
         gray.rows,  // height
@@ -72,21 +72,21 @@ std::vector<TagDetection> AprilTagDetector::detect(
         gray.data   // buf
     };
 
-    // Detect tags
+    // 3. Detect tags
     zarray_t* detections_zarray = apriltag_detector_detect(td_, &im);
 
-    // Process each detection
+    // 4. Build one TagDetection per detection
     for (int i = 0; i < zarray_size(detections_zarray); i++) {
         apriltag_detection_t* det;
         zarray_get(detections_zarray, i, &det);
 
-        // Get corner points
+        // [Corners]
         std::vector<cv::Point2f> corners;
         for (int j = 0; j < 4; j++) {
             corners.push_back(cv::Point2f(det->p[j][0], det->p[j][1]));
         }
 
-        // Estimate pose using solvePnP
+        // [Tag pose]
         std::vector<cv::Point3f> object_points;
         float                    half_size = tag_size_ / 2.0f;
         object_points.push_back(cv::Point3f(-half_size, half_size, 0));
@@ -97,7 +97,7 @@ std::vector<TagDetection> AprilTagDetector::detect(
         cv::Mat rvec, tvec;
         cv::solvePnP(object_points, corners, camera_matrix, dist_coeffs, rvec, tvec);
 
-        // Convert to transformation matrix
+        // [Pose matrix]
         cv::Mat rotation_matrix;
         cv::Rodrigues(rvec, rotation_matrix);
 
@@ -109,7 +109,7 @@ std::vector<TagDetection> AprilTagDetector::detect(
             pose(row, 3) = tvec.at<double>(row, 0);
         }
 
-        // Create detection
+        // [Append]
         TagDetection detection;
         detection.id      = det->id;
         detection.pose    = pose;
@@ -118,7 +118,7 @@ std::vector<TagDetection> AprilTagDetector::detect(
         detections.push_back(detection);
     }
 
-    // Clean up
+    // 5. Free apriltag detections
     apriltag_detections_destroy(detections_zarray);
 
     return detections;
