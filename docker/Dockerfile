@@ -12,6 +12,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # =========================================================================
 # - osrf/ros:humble-desktop 위에 hhanoo/ros:humble-desktop 이 더하던 항목
 ENV TZ=Asia/Seoul
+ENV XDG_RUNTIME_DIR=/tmp/runtime-root
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
