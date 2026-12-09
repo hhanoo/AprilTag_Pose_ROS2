@@ -188,8 +188,7 @@ void PoseEstimatorNode::imageCallback(const sensor_msgs::msg::Image::SharedPtr m
 
         // 4. Estimate each group
         if (group_names_.empty()) {
-            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
-                                 "No marker groups defined: set group_names or call ~/set_marker_groups");
+            RCLCPP_WARN_ONCE(this->get_logger(), "No marker groups defined: set group_names or call ~/set_marker_groups");
         }
         status_msg.data.reserve(group_names_.size());
         for (const auto& name : group_names_) {
