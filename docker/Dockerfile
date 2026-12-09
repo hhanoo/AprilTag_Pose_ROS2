@@ -1,11 +1,45 @@
 # =========================================================================
 # Base Image
 # =========================================================================
-# - https://hub.docker.com/r/hhanoo/ros/tags
-FROM hhanoo/ros:humble-desktop
+# - https://hub.docker.com/r/osrf/ros/tags
+FROM osrf/ros:humble-desktop
 
 # - Build dependencies
 ARG DEBIAN_FRONTEND=noninteractive
+
+# =========================================================================
+# Timezone and Dev Tools
+# =========================================================================
+# - osrf/ros:humble-desktop 위에 hhanoo/ros:humble-desktop 이 더하던 항목
+ENV TZ=Asia/Seoul
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-colcon-common-extensions \
+    nano \
+    terminator \
+    && rm -rf /var/lib/apt/lists/*
+
+# =========================================================================
+# GUI / OpenGL Dependencies
+# =========================================================================
+# - RViz, rqt, OpenCV display
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1-mesa-dev \
+    mesa-common-dev \
+    mesa-utils \
+    libglu1-mesa-dev \
+    libx11-dev \
+    libxext-dev \
+    libxrender-dev \
+    libx11-xcb-dev \
+    libxcb1-dev \
+    libxcb-render0-dev \
+    libxcb-shm0-dev \
+    libfontconfig1-dev \
+    libfreetype6-dev \
+    libglib2.0-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # =========================================================================
 # Locale and Font
